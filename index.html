@@ -1,0 +1,124 @@
+<!doctype html><html lang="ta"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>படகு கணக்கு Boat Accounts</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#06485f">
+<style>
+body{margin:0;font:19px/1.45 system-ui,sans-serif;background:#eef5f6;color:#10262e;padding-bottom:90px}
+header{background:#06485f;color:#fff;padding:12px;position:sticky;top:0}
+main{padding:12px;max-width:600px;margin:auto}
+button,input,select{font:inherit;min-height:52px;border-radius:8px;border:2px solid #06485f;padding:6px 10px;box-sizing:border-box}
+button{background:#06485f;color:#fff;font-weight:700}
+.alt{background:#fff;color:#06485f}.on{background:#ffb000;color:#10262e;border-color:#ffb000}
+input,select{width:100%;background:#fff;color:#10262e}label{display:block;margin:10px 0}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.item{background:#fff;padding:10px;margin:8px 0;border-left:6px solid #06485f}
+.chk{display:flex;align-items:center;gap:12px;background:#fff;padding:8px;margin:4px 0}.chk input{width:30px;min-height:30px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#06485f}
+nav button{flex:1;border:0;border-radius:0;font-size:14px;min-height:70px;padding:2px}
+</style></head><body><header></header><main></main><nav></nav>
+<script>
+const K='boatbook1',$=s=>document.querySelector(s);
+const blank=()=>({pin:'',crew:[],days:[],reps:[],adv:[],weeks:[]});
+let S=blank();try{S=JSON.parse(localStorage.getItem(K))||S}catch(e){}
+let boat=1,tab='day',open=false,week='';
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){alert('சேமிக்க முடியவில்லை / Could not save')}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const R=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const shift=(d,n)=>{let t=new Date(d+'T00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)};
+const mon=d=>shift(d,-((new Date(d+'T00:00Z').getUTCDay()+6)%7));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const val=id=>$('#'+id).value.trim(),num=id=>Math.max(0,+val(id)||0);
+const mine=a=>a.filter(x=>x.boat==boat);
+const weeks=()=>mine(S.weeks);
+const locked=d=>weeks().some(w=>mon(d)<=w.week);
+const profit=d=>d.sale-d.exp-d.bata*d.present.length;
+const name=id=>(S.crew.find(c=>c.id==id)||{}).name||'?';
+const owed=id=>S.adv.filter(a=>a.who==id).reduce((s,a)=>s+a.amt,0)-S.weeks.flatMap(w=>w.rows).filter(r=>r.id==id).reduce((s,r)=>s+r.cut,0);
+const F=(id,t,type='number',v='')=>`<label>${t}<input id="${id}" type="${type}" ${type=='number'?'inputmode="decimal" min="0"':''} value="${v}"></label>`;
+const B=(fn,t,c='')=>`<button class="${c}" onclick="${fn}">${t}</button>`;
+
+function calc(wk,recover,paidDaily){
+ const days=mine(S.days).filter(d=>mon(d.date)==wk),end=shift(wk,6);
+ const reps=mine(S.reps).filter(r=>r.date<=end).map(r=>({r,done:weeks().filter(w=>w.reps.includes(r.id)).length})).filter(x=>x.done<x.r.n);
+ const rep=reps.reduce((s,x)=>s+x.r.amt/x.r.n,0);
+ const good=days.reduce((s,d)=>s+Math.max(0,profit(d)),0),loss=days.reduce((s,d)=>s+Math.max(0,-profit(d)),0);
+ const before=(weeks().at(-1)?.pending||0)+loss;
+ recover=Math.min(recover,before,good);
+ const cut=recover+rep,net=Math.max(0,good-cut),f=good?net/good:0,rows={};
+ days.forEach(d=>{const units=d.present.reduce((s,id)=>s+(S.crew.find(c=>c.id==id).cap?d.cap:1),0);
+  d.present.forEach(id=>{const r=rows[id]??={id,days:0,share:0,bata:0};r.days++;r.bata+=d.bata;
+   r.share+=Math.max(0,profit(d))*f*.4*(S.crew.find(c=>c.id==id).cap?d.cap:1)/units})});
+ S.adv.filter(a=>a.boat==boat&&a.date<=end).forEach(a=>rows[a.who]??={id:a.who,days:0,share:0,bata:0});
+ const list=Object.values(rows).map(r=>{r.share=Math.floor(r.share);const due=r.share+(paidDaily?0:r.bata);
+  const out=S.adv.filter(a=>a.who==r.id&&a.date<=end).reduce((s,a)=>s+a.amt,0)-S.weeks.flatMap(w=>w.rows).filter(x=>x.id==r.id).reduce((s,x)=>s+x.cut,0);
+  r.cut=Math.max(0,Math.min(out,due));r.pay=due-r.cut;r.left=out-r.cut;r.name=name(r.id);return r});
+ return{boat,week:wk,paidDaily,rows:list,reps:reps.map(x=>x.r.id),rep,recover,before,
+  sale:days.reduce((s,d)=>s+d.sale,0),exp:days.reduce((s,d)=>s+d.exp+d.bata*d.present.length,0),
+  owner:net-list.reduce((s,r)=>s+r.share,0),pending:before-recover+Math.max(0,cut-good),trips:days.length}
+}
+
+const views={
+day(){const crew=mine(S.crew).filter(c=>!c.off);
+ return `<h2>இன்றைய கணக்கு / Day entry</h2>${F('date','தேதி / Date','date',today())}${F('sale','விற்பனை / Sale ₹')}
+ ${['டீசல் / Diesel','ரேஷன் / Ration','ஐஸ் / Ice','தண்ணீர் / Water cans','சிறு பழுது / Small repair','பிற / Extra'].map((t,i)=>F('e'+i,t+' ₹')).join('')}
+ ${F('bata','ஒருவருக்கு பேட்டா / Bata per person ₹','number',1000)}
+ <label>கேப்டன் பங்கு / Captain shares<select id="cap"><option>2</option><option>3</option></select></label>
+ ${F('due','பாக்கி பில் தொகை / Unpaid bill ₹')}${F('buyer','வாங்கியவர் / Buyer','text')}
+ <h3>வந்தவர்கள் / Who went</h3>${crew.map(c=>`<label class="chk"><input type="checkbox" value="${c.id}">${esc(c.name)}${c.cap?' (Captain)':''}</label>`).join('')||'<p>முதலில் ஆட்களை சேர்க்கவும் / Add crew first</p>'}
+ ${B('addDay()','சேமி / Save day')}<h3>பதிவுகள் / Saved days</h3>
+ ${mine(S.days).slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,31).map(d=>`<div class="item">${d.date} · ${d.present.length} பேர்<br>விற்பனை ${R(d.sale)} · லாபம்/Profit <b>${R(profit(d))}</b>
+ ${d.due?`<br>பாக்கி ${esc(d.buyer)} ${R(d.due)} ${B(`paid('${d.id}')`,'பணம் வந்தது / Received','alt')}`:''}
+ ${locked(d.date)?'':'<br>'+B(`del('days','${d.id}')`,'நீக்கு / Delete','alt')}</div>`).join('')}`},
+crew(){return `<h2>ஆட்கள் / Crew</h2>${F('cname','பெயர் / Name','text')}<label class="chk"><input type="checkbox" id="iscap">கேப்டன் / Captain</label>${B('addCrew()','சேர் / Add')}
+ ${mine(S.crew).map(c=>`<div class="item"><b>${esc(c.name)}</b>${c.cap?' (Captain)':''}<br>முன்பண பாக்கி / Advance due: ${R(owed(c.id))}<br>${B(`toggle('${c.id}')`,c.off?'மீண்டும் சேர் / Restore':'நிறுத்து / Remove','alt')}</div>`).join('')}`},
+money(){return `<h2>முன்பணம் / Advance</h2><label>ஆள் / Person<select id="who">${mine(S.crew).map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+ ${F('adate','தேதி / Date','date',today())}${F('aamt','தொகை / Amount ₹')}${B('addAdv()','சேமி / Save advance')}
+ <h2>பெரிய பழுது / Big repair</h2>${F('rdate','தேதி / Date','date',today())}${F('ramt','தொகை / Amount ₹')}${F('rn','எத்தனை வாரம் / Spread over weeks','number',4)}${B('addRep()','சேமி / Save repair')}
+ ${mine(S.reps).map(r=>`<div class="item">${r.date} · ${R(r.amt)} / ${r.n} வாரம்${weeks().some(w=>w.reps.includes(r.id))?'':'<br>'+B(`del('reps','${r.id}')`,'நீக்கு / Delete','alt')}</div>`).join('')}`},
+week(){const open=[...new Set(mine(S.days).map(d=>mon(d.date)).filter(w=>!locked(w)))].sort();week=open[0]||'';
+ let h='<h2>ஞாயிறு கணக்கு / Sunday settlement</h2>';
+ if(week){const c=calc(week,0,true);h+=`<p>${week} → ${shift(week,6)}</p>${F('rec',`நஷ்டத்தில் இந்த வாரம் பிடிப்பது / Recover from loss ₹ (பாக்கி ${R(c.before)})`)}
+ <label class="chk"><input type="checkbox" id="daily" checked>பேட்டா தினமும் கொடுத்தாச்சு / Bata already paid daily</label>${B('preview()','கணக்கு பார் / Show')}<div id="out"></div>`}
+ return h+'<h3>முடித்த வாரங்கள் / Closed weeks</h3>'+weeks().slice().reverse().map((w,i)=>`<div class="item">${w.week}<br>${table(w)}<div class="row">${B(`report('${w.week}',0)`,'Download')}${B(`report('${w.week}',1)`,'WhatsApp','on')}</div>${i?'':B('reopen()','மீண்டும் திற / Reopen','alt')}</div>`).join('')},
+total(){const sum=n=>{const g={};mine(S.days).forEach(d=>{const x=g[d.date.slice(0,n)]??=[0,0,0];x[0]+=d.sale;x[1]+=d.exp+d.bata*d.present.length;x[2]+=profit(d)});
+  return Object.entries(g).sort().reverse().map(([k,x])=>`<div class="item"><b>${k}</b><br>விற்பனை/Sale ${R(x[0])}<br>செலவு/Expense ${R(x[1])}<br>லாபம்/Profit ${R(x[2])}</div>`).join('')};
+ const p=mine(S.crew).map(c=>{const r=weeks().flatMap(w=>w.rows).filter(r=>r.id==c.id);return `<div class="item">${esc(c.name)}: பங்கு/Share ${R(r.reduce((s,x)=>s+x.share,0))}<br>முன்பண பாக்கி/Advance due ${R(owed(c.id))}</div>`}).join('');
+ return `<h2>மாதம் / Monthly</h2>${sum(7)}<h2>வருடம் / Yearly</h2>${sum(4)}<h2>ஒவ்வொருவர் / Each person</h2>${p}
+ <h2>பாதுகாப்பு / Backup</h2>${B('backup()','Backup சேமி / Save')}<label>Backup திரும்ப / Restore<input type="file" accept=".json" onchange="restore(this)"></label>`}
+};
+const lines=w=>[`படகு/Boat ${w.boat} : ${w.week} → ${shift(w.week,6)}`,`விற்பனை/Sale ${R(w.sale)}`,`செலவு/Expense ${R(w.exp)}`,`பெரிய பழுது/Repair ${R(w.rep)}`,`நஷ்டம் பிடித்தது/Loss recovered ${R(w.recover)}`,`உரிமையாளர்/Owner ${R(w.owner)}`,`நஷ்ட பாக்கி/Loss pending ${R(w.pending)}`,w.paidDaily?'பேட்டா தினமும் / Bata paid daily':'கொடுப்பதில் பேட்டா உண்டு / Pay includes bata','',
+ ...w.rows.flatMap(r=>[`${r.name} (${r.days} நாள்)`,`  பங்கு ${R(r.share)}  பேட்டா ${R(r.bata)}  முன்பணம் -${R(r.cut)}`,`  கொடுக்க/Pay ${R(r.pay)}  பாக்கி ${R(r.left)}`])];
+const table=w=>lines(w).slice(1).map(esc).join('<br>');
+
+function draw(){
+ $('header').innerHTML=open?`<div class="row">${[1,2].map(n=>B(`boat=${n};draw()`,'படகு / Boat '+n,boat==n?'on':'alt')).join('')}</div>`:'<b>படகு கணக்கு / Boat Accounts</b>';
+ $('nav').innerHTML=open?[['day','நாள்<br>Day'],['crew','ஆட்கள்<br>Crew'],['money','பணம்<br>Advance'],['week','வாரம்<br>Week'],['total','மொத்தம்<br>Total']].map(([k,t])=>B(`tab='${k}';draw()`,t,tab==k?'on':'')).join(''):'';
+ $('main').innerHTML=open?views[tab]():F('pin',S.pin?'PIN':'புதிய 4 இலக்க PIN / Set a 4-digit PIN','password')+B('login()','திற / Open');
+}
+function login(){const p=val('pin');if(!S.pin){if(!/^\d{4}$/.test(p))return alert('4 எண்கள் / 4 digits');S.pin=p;save()}if(p!=S.pin)return alert('தவறான PIN / Wrong PIN');open=true;draw()}
+const done=()=>{save();draw()};
+function addDay(){const date=val('date'),present=[...document.querySelectorAll('main input:checked')].map(x=>x.value);
+ if(!date||!present.length)return alert('தேதி, ஆட்கள் தேவை / Choose date and crew');
+ if(locked(date))return alert('வாரம் முடிந்தது / Week already closed');
+ if(mine(S.days).some(d=>d.date==date))return alert('இந்த தேதி உள்ளது. நீக்கி மீண்டும் பதியவும் / Date exists. Delete it first.');
+ const d={id:uid(),boat,date,present,sale:num('sale'),exp:[0,1,2,3,4,5].reduce((s,i)=>s+num('e'+i),0),bata:num('bata'),cap:+val('cap'),due:num('due'),buyer:val('buyer')};
+ if(confirm(`விற்பனை ${R(d.sale)}\nலாபம்/Profit ${R(profit(d))}\nசேமிக்கவா? / Save?`)){S.days.push(d);done()}}
+function addCrew(){const n=val('cname');if(n){S.crew.push({id:uid(),boat,name:n,cap:$('#iscap').checked});done()}}
+function addAdv(){const amt=num('aamt'),who=$('#who').value,date=val('adate');if(amt&&who&&date&&confirm(name(who)+' '+R(amt)+' ?')){S.adv.push({boat,who,amt,date});done()}}
+function addRep(){const amt=num('ramt');if(amt&&val('rdate')){S.reps.push({id:uid(),boat,date:val('rdate'),amt,n:Math.max(1,Math.round(num('rn')))});done()}}
+function toggle(id){const c=S.crew.find(c=>c.id==id);c.off=!c.off;done()}
+function del(k,id){if(confirm('நீக்கவா? / Delete?')){S[k]=S[k].filter(x=>x.id!=id);done()}}
+function paid(id){if(confirm('பணம் வந்ததா? / Money received?')){S.days.find(d=>d.id==id).due=0;done()}}
+function preview(){const c=calc(week,num('rec'),$('#daily').checked);$('#out').innerHTML=`<div class="item">${table(c)}</div>${B('closeWeek()','வாரத்தை முடி / Close week','on')}`}
+function closeWeek(){if(confirm('முடிக்கவா? / Close this week?')){S.weeks.push(calc(week,num('rec'),$('#daily').checked));done()}}
+function reopen(){if(confirm('கடைசி வாரத்தை திறக்கவா? / Reopen last week?')){S.weeks.splice(S.weeks.indexOf(weeks().at(-1)),1);done()}}
+function give(blob,file){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file;a.click()}
+function report(wk,share){const l=lines(weeks().find(w=>w.week==wk)),c=document.createElement('canvas');c.width=900;c.height=l.length*42+60;
+ const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,900,c.height);x.fillStyle='#10262e';x.font='28px sans-serif';l.forEach((t,i)=>x.fillText(t,30,60+i*42,840));
+ c.toBlob(b=>{const file=`boat${boat}-${wk}.png`,f=new File([b],file,{type:'image/png'});
+  if(share&&navigator.canShare?.({files:[f]}))navigator.share({files:[f]}).catch(()=>{});else give(b,file)})}
+function backup(){give(new Blob([JSON.stringify(S)],{type:'application/json'}),'boat-backup-'+today()+'.json')}
+function restore(i){i.files[0]?.text().then(t=>{try{const n=JSON.parse(t);if(!n.days||!n.weeks)throw 0;if(confirm('பழைய தகவல் மாறும் / Replace all data?')){S=n;done()}}catch(e){alert('தவறான file / Wrong file')}})}
+draw();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+navigator.storage?.persist?.();
+</script></body></html>
